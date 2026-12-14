@@ -1,0 +1,246 @@
+openapi: 3.1.0
+info:
+  title: Пользователи
+  version: 1.0.0
+  summary: Создание пользователей, чтение по id и список активных id.
+  description: |
+    Контракт HTTP API. Его реализуют Flask-приложение в корне репозитория
+    и Go-сервер в каталоге `golang`. Оба слушают `http://127.0.0.1:5000`.
+
+    Пароль по HTTP не принимается и не возвращается. Имена пользователей
+    могут повторяться: у каждой записи свой id. Список активных id хранится
+    в памяти процесса, содержит не больше пяти последних значений и
+    очищается при перезапуске.
+servers:
+  - url: http://127.0.0.1:5000
+    description: Локальный сервер Flask или Go
+tags:
+  - name: users
+    description: Записи пользователей в SQLite
+  - name: active
+    description: Последние активные id в памяти процесса
+paths:
+  /user:
+    post:
+      tags: [users]
+      operationId: createUser
+      summary: Создать пользователя
+      description: |
+        К сохраняемому списку тегов дописывается `new`.
+        Поле `tags` можно не передавать или передать `null`: тогда у записи
+        будет только тег `new`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserCreate"
+            examples:
+              withTags:
+                summary: Имя и теги
+                value:
+                  name: Анна
+                  tags: [admin]
+              nameOnly:
+                summary: Только имя
+                value:
+                  name: Анна
+      responses:
+        "201":
+          description: Пользователь создан
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserCreated"
+              example:
+                id: 1
+        "400":
+          description: |
+            Тело не является JSON-объектом, имя пустое или состоит из пробелов,
+            либо `tags` не список строк.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                notObject:
+                  value:
+                    error: JSON object is required
+                emptyName:
+                  value:
+                    error: name must be a non-empty string
+                badTags:
+                  value:
+                    error: tags must be a list of strings or None
+        "413":
+          description: Тело запроса больше 1 МиБ
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: request body is too large
+  /user/{uid}:
+    get:
+      tags: [users]
+      operationId: getUser
+      summary: Прочитать пользователя
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: Запись найдена
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+              example:
+                id: 1
+                name: Анна
+                tags: [admin, new]
+        "400":
+          description: Id равен нулю, отрицательный или больше 9223372036854775807
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: user_id must be a positive int
+        "404":
+          description: |
+            Записи с таким id нет. Нечисловой фрагмент пути тоже отвечает 404
+            и JSON из схемы `Error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: not found
+  /user/{uid}/active:
+    post:
+      tags: [active]
+      operationId: markUserActive
+      summary: Отметить пользователя активным
+      description: |
+        Пользователь должен уже существовать. Id добавляется в конец списка.
+        Если в списке больше пяти значений, самые старые удаляются.
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: Текущий снимок списка активных id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActiveUsers"
+              example:
+                active: [1]
+        "400":
+          description: Id равен нулю, отрицательный или больше 9223372036854775807
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: user_id must be a positive int
+        "404":
+          description: |
+            Записи с таким id нет. Нечисловой фрагмент пути тоже отвечает 404
+            и JSON из схемы `Error`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: not found
+  /active:
+    get:
+      tags: [active]
+      operationId: listActiveUsers
+      summary: Список активных пользователей
+      responses:
+        "200":
+          description: До пяти последних id. Пустой список — `[]`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActiveUsers"
+              examples:
+                some:
+                  value:
+                    active: [1, 2]
+                empty:
+                  value:
+                    active: []
+components:
+  parameters:
+    UserId:
+      name: uid
+      in: path
+      required: true
+      description: Числовой id пользователя
+      schema:
+        type: integer
+        minimum: 1
+  schemas:
+    UserCreate:
+      type: object
+      additionalProperties: true
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Непустая строка. Пробелы по краям сами по себе не считаются именем.
+          examples: [Анна]
+        tags:
+          description: Список строк. `null` и отсутствие поля равносильны пустому списку.
+          type:
+            - array
+            - "null"
+          items:
+            type: string
+          examples:
+            - [admin]
+            - null
+    UserCreated:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          examples: [1]
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, name, tags]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+          description: Сохранённые теги, последним идёт `new`.
+    ActiveUsers:
+      type: object
+      additionalProperties: false
+      required: [active]
+      properties:
+        active:
+          type: array
+          maxItems: 5
+          items:
+            type: integer
+            minimum: 1
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
